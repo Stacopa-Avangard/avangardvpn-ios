@@ -65,7 +65,15 @@ workflows:
         # --strict-match-identifier: without it the bare app id also matches
         # every id it prefixes, so naming both ids explicitly is what decides
         # which profiles exist, not whatever else happens to be registered.
+        #
+        # set -e matters here: without it a failed fetch (for example Apple's
+        # 403 "A required agreement is missing or has expired", which every API
+        # call returns until the Account Holder accepts an updated Program
+        # License Agreement) only prints a line, the step goes green, and the
+        # build dies two steps later in xcodebuild with a misleading "requires a
+        # provisioning profile" error.
         script: |
+          set -euo pipefail
           keychain initialize
           for BUNDLE_ID in com.avangard.vpn com.avangard.vpn.network-extension; do
             app-store-connect fetch-signing-files "$BUNDLE_ID" \
