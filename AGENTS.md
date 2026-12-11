@@ -65,4 +65,15 @@ The product is **`AvangardVPN`**, one closed-up word, as in ExpressVPN or NordVP
 - Byte counts are **base 1000** (`Core/ByteFormat.swift`), matching the backend, the portal and Android. `ByteCountFormatter` with `.binary` is how "10 GB" became "9.3 GB" here once already.
 - The design system is a **port of Android's**, not a lookalike. A palette change lands on both clients or neither; `Theme.swift` mirrors `ui/theme/Theme.kt` value for value.
 
+## Release builds (no Mac)
+
+TestFlight builds come from Codemagic: the `testflight` workflow in `codemagic.yaml`, started by hand from `main`. Signing material lives only in Codemagic's environment group, never here.
+
+- **Archive and export are separate steps on purpose.** `xcodebuild archive` needs Homebrew's GNU rsync on `PATH` (the tunnel's build calls it); `-exportArchive` needs Apple's `/usr/bin/rsync` first and fails with "Copy failed" under GNU rsync. `xcode-project build-ipa` runs both under one `PATH`, so it cannot be used.
+- **The build number is TestFlight's latest + 1**, picked at build time. Never hand-set `CURRENT_PROJECT_VERSION`.
+- **Every upload waits in "Missing Compliance"** until export compliance is answered for that build in App Store Connect. `ITSAppUsesNonExemptEncryption` is absent from the plist deliberately.
+- A TestFlight build expires 90 days after upload and cannot be extended; the fix is a new build.
+
 ## Where to start
+
+[`README.md`](README.md) for architecture, `project.yml` for targets and settings, `codemagic.yaml` for release builds.
