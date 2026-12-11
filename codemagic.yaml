@@ -1,0 +1,120 @@
+# Signed release build -> TestFlight, on Codemagic's macOS machines.
+#
+# Runs only when started by hand from the Codemagic UI (no `triggering:` block):
+# every run uploads a new build, and a build number spent on an upload cannot be
+# reused, so nothing here should fire on a push.
+#
+# Everything account-specific lives in the Codemagic environment group
+# `avangard_appstore`, never in this file:
+#
+#   APP_STORE_CONNECT_ISSUER_ID        App Store Connect API key, issuer
+#   APP_STORE_CONNECT_KEY_IDENTIFIER   App Store Connect API key, key id
+#   APP_STORE_CONNECT_PRIVATE_KEY      contents of the .p8 (secure)
+#   CERTIFICATE_PRIVATE_KEY            RSA key for the distribution certificate (secure)
+#   AVANGARD_DEVELOPMENT_TEAM          team id, read by project.yml
+#   APP_STORE_APPLE_ID                 numeric app id in App Store Connect
+#
+# The API key needs the App Manager role: uploading to App Store Connect
+# requires it, and it is also what lets the signing step below create the
+# distribution certificate and both provisioning profiles itself.
+
+workflows:
+  testflight:
+    name: TestFlight (signed)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - avangard_appstore
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen and GNU rsync
+        # GNU rsync: the bridge's Makefile copies GOROOT with `rsync -a --delete
+        # --exclude=...`, which macOS's openrsync rejects. Same reason as in
+        # .github/workflows/ios-build.yml.
+        script: |
+          brew install xcodegen rsync
+          xcodegen --version
+
+      - name: Install Go 1.21 (and only 1.21)
+        # ⛔ Not `brew install go`. The wireguard-go bridge patches the Go
+        # runtime so its monotonic clock follows boot time, which keeps the
+        # handshake and keepalive timers alive while the phone sleeps. The
+        # patch is written for Go 1.17-1.21; a newer Go builds fine and then
+        # the tunnel dies overnight. See AGENTS.md.
+        script: |
+          GO_TGZ="go1.21.13.darwin-arm64.tar.gz"
+          curl -fsSLO "https://go.dev/dl/$GO_TGZ"
+          mkdir -p "$HOME/go1.21"
+          tar -C "$HOME/go1.21" -xzf "$GO_TGZ"
+          echo "PATH=$HOME/go1.21/go/bin:$PATH" >> "$CM_ENV"
+          "$HOME/go1.21/go/bin/go" version | grep -q 'go1\.21\.' \
+            || { echo "Go is not 1.21"; exit 1; }
+
+      - name: Generate Xcode project
+        script: |
+          : "${AVANGARD_DEVELOPMENT_TEAM:?set it in the avangard_appstore group}"
+          xcodegen generate
+
+      - name: Fetch signing files
+        # Both bundle ids need an App Store profile: the app and the packet-
+        # tunnel extension it embeds. --create makes the certificate and the
+        # profiles when they do not exist yet, using the capabilities already
+        # enabled on each App ID (Network Extensions, App Groups).
+        #
+        # --strict-match-identifier: without it the bare app id also matches
+        # every id it prefixes, so naming both ids explicitly is what decides
+        # which profiles exist, not whatever else happens to be registered.
+        script: |
+          keychain initialize
+          for BUNDLE_ID in com.avangard.vpn com.avangard.vpn.network-extension; do
+            app-store-connect fetch-signing-files "$BUNDLE_ID" \
+              --strict-match-identifier \
+              --type IOS_APP_STORE \
+              --certificate-key=@env:CERTIFICATE_PRIVATE_KEY \
+              --create
+          done
+          keychain add-certificates
+          xcode-project use-profiles
+
+      - name: Pick the next build number
+        # One above the latest build App Store Connect reports, so a rerun never
+        # collides with an earlier upload. project.yml keeps "1" as the local
+        # default; the plists read $(CURRENT_PROJECT_VERSION), so the value
+        # passed to xcodebuild below is what lands in both the app and the
+        # extension.
+        #
+        # FLOOR: version 1.0 already used build numbers 1-3, and those builds
+        # have expired. The CLI does not document whether expired builds count
+        # or what it prints when it finds none, so the floor keeps the number
+        # above them either way. Raise it if builds are ever uploaded by
+        # another route.
+        script: |
+          FLOOR=3
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null | tail -n1 || true)
+          case "$LATEST" in ''|*[!0-9]*) LATEST=0 ;; esac
+          [ "$LATEST" -lt "$FLOOR" ] && LATEST=$FLOOR
+          NEXT=$((LATEST + 1))
+          echo "BUILD_NUMBER=$NEXT" >> "$CM_ENV"
+          echo "latest $LATEST -> building $NEXT"
+
+      - name: Build signed .ipa
+        script: |
+          xcode-project build-ipa \
+            --project AvangardVPN.xcodeproj \
+            --scheme AvangardVPN \
+            --archive-xcargs "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        # Upload only. Internal testers receive the build from TestFlight once
+        # it has processed; nothing here submits anything to App Review.
+        submit_to_testflight: false
+        submit_to_app_store: false
