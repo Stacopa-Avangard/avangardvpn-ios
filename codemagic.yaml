@@ -106,16 +106,43 @@ workflows:
           echo "BUILD_NUMBER=$NEXT" >> "$CM_ENV"
           echo "latest $LATEST -> building $NEXT"
 
-      - name: Build signed .ipa
+      # Archive and export are two steps on purpose, because they need two
+      # different rsyncs and cannot share a PATH (`xcode-project build-ipa` runs
+      # both in one process, which is why it is not used here):
+      #
+      #   archive  wireguard-go's Makefile  needs GNU rsync  (openrsync: make Error 20)
+      #   export   Xcode's IPA packaging    needs openrsync  (GNU: "exportArchive Copy failed")
+      #
+      # The export failure names nothing: the rsync usage error is only in the
+      # .xcdistributionlogs bundle. Same fix as commit 74988a0, proven there.
+      - name: Archive (GNU rsync on PATH)
         script: |
-          xcode-project build-ipa \
-            --project AvangardVPN.xcodeproj \
-            --scheme AvangardVPN \
-            --archive-xcargs "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+          set -euo pipefail
+          xcodebuild archive \
+            -project AvangardVPN.xcodeproj \
+            -scheme AvangardVPN \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/ios/xcarchive/AvangardVPN.xcarchive \
+            -quiet \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            DEVELOPMENT_TEAM="$AVANGARD_DEVELOPMENT_TEAM" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution"
+
+      - name: Export .ipa (openrsync first on PATH)
+        # export_options.plist was written by `xcode-project use-profiles` in
+        # the signing step and names the App Store profile for each bundle id.
+        script: |
+          set -euo pipefail
+          export PATH="/usr/bin:$PATH"
+          xcodebuild -exportArchive \
+            -archivePath build/ios/xcarchive/AvangardVPN.xcarchive \
+            -exportOptionsPlist "$HOME/export_options.plist" \
+            -exportPath build/ios/ipa
+          ls -lh build/ios/ipa
 
     artifacts:
       - build/ios/ipa/*.ipa
-      - /tmp/xcodebuild_logs/*.log
 
     publishing:
       app_store_connect:
