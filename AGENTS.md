@@ -76,4 +76,4 @@ TestFlight builds come from Codemagic: the `testflight` workflow in `codemagic.y
 
 ## Where to start
 
-[`README.md`](README.md) for architecture, `project.yml` for targets and settings, `codemagic.yaml` for release builds.
+[`README.md`](README.md) for architecture, [`docs/BUILDING.md`](docs/BUILDING.md) for building, running the tests and known failure modes, `project.yml` for targets and settings, `codemagic.yaml` for release builds.
