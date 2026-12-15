@@ -3,7 +3,7 @@
 A WireGuard VPN client for iPhone. Native Swift and SwiftUI, with the tunnel
 running in a `NEPacketTunnelProvider` extension.
 
-This is the source for the app published on the App Store. It is open so that
+This is the source for the AvangardVPN iPhone app. It is open so that
 the two claims that matter can be checked rather than believed: that your
 private key is generated on your device and never leaves it, and that the app
 collects only the four things it says it collects.
